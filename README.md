@@ -4,7 +4,7 @@ A small REST API for managing books, built with FastAPI and Pydantic. It's a lea
 
 ## Features
 
-- CRUD endpoints for books: list, get one, create, delete
+- CRUD endpoints for books: list, get one, create, partial update, delete
 - Optional filter on the list endpoint (`/books?available_only=true`)
 - Request validation with Pydantic (empty titles and non-positive page counts are rejected with 422)
 - Typed responses with `response_model`, which also drives the auto-generated docs
@@ -15,7 +15,7 @@ A small REST API for managing books, built with FastAPI and Pydantic. It's a lea
 ```
 fastapi-crud-starter/
 ├── main.py            # App factory: creates the FastAPI app and includes routers
-├── models.py          # Pydantic models: BookCreate (input) and Book (output, adds id)
+├── models.py          # Pydantic schemas: BookCreate, BookUpdate, BookRead
 ├── routers/
 │   └── books.py       # All /books endpoints, grouped with APIRouter
 └── requirements.txt
@@ -41,11 +41,13 @@ python3 main.py
 | GET    | `/books`                       | List books (`?available_only=true` to filter) | 200 |
 | GET    | `/books/{book_id}`             | Get one book                    | 200 / 404 |
 | POST   | `/books`                       | Create a book (JSON body)       | 201 / 422 |
+| PATCH  | `/books/{book_id}`             | Partially update a book (only sent fields change) | 200 / 404 / 422 |
 | DELETE | `/books/{book_id}`             | Delete a book                   | 204 / 404 |
 
 ## Design decisions
 
-- **Separate input and output models.** `BookCreate` has no `id`, because the server assigns it. `Book` extends it with `id`. Clients can never set an id, and responses always include one.
+- **Separate schemas per operation.** `BookCreate` has no `id`, because the server assigns it. `BookUpdate` makes every field optional, so PATCH can change one field at a time. `BookRead` adds the `id` to responses. A shared `BookBase` holds the common fields. Clients can never set an id, and responses always include one.
+- **Partial updates.** PATCH uses `exclude_unset=True` to ignore fields the client didn't send, and `exclude_none=True` so a `null` value means "no change" instead of storing `None` in a required field.
 - **Routers instead of one big file.** Each resource gets its own `APIRouter` in `routers/`. `main.py` only assembles the app, so adding a resource means adding a router, not editing a growing file.
 - **App factory.** `create_app()` builds the app in one place. This makes it possible to create a fresh app per test, or to vary settings per environment.
 - **Declarative validation.** Rules like `min_length=1` and `gt=0` live on the model, so FastAPI validates input before the handler runs.
@@ -56,7 +58,7 @@ python3 main.py
 These are deliberate simplifications for a learning project:
 
 - **Data is in memory.** A module-level list, so it resets on restart and isn't safe across multiple worker processes. The next step is a real database.
-- **No update endpoint.** There's no `PUT` or `PATCH` yet.
+- **No full replacement (`PUT`).** Updates are partial only (`PATCH`).
 - **No authentication or authorization.** Anyone can create or delete books.
 - **No tests yet.**
 - **Pagination isn't implemented.** The list endpoint returns every book.
@@ -70,8 +72,14 @@ It's built on type hints and Pydantic, so request validation, serialization, and
 **Q: How does request validation work here?**
 Each endpoint's parameters and body are typed. FastAPI parses the request and validates it against the Pydantic model. Invalid input returns a 422 response with details, before the handler runs.
 
-**Q: Why two models, `BookCreate` and `Book`?**
-They represent different things. Input shouldn't include a server-generated id, and the response should always include one. Separating them prevents clients from overwriting fields they shouldn't control. The same reasoning applies to a future `BookUpdate` with all fields optional.
+**Q: Why separate `BookCreate`, `BookUpdate`, and `BookRead`?**
+Each operation has different rules. Create requires every field and the server assigns the id. Update makes every field optional, so partial changes are valid. Read always includes the id. One model can't express all three, and reusing a single model would let clients set fields they shouldn't, like the id.
+
+**Q: How does PATCH know which fields the client actually sent?**
+Pydantic tracks which fields were set. `model_dump(exclude_unset=True)` returns only those, so a missing field is left alone. A field explicitly sent as `null` is dropped by `exclude_none=True`, which keeps required fields from becoming `None`.
+
+**Q: Why not `PUT` as well?**
+`PUT` replaces the whole resource, so the client must send every field. `PATCH` changes only what's sent. Most APIs use `PATCH` for ordinary edits and reserve `PUT` for full replacement. Supporting both is a reasonable extension.
 
 **Q: What does `response_model` do?**
 It filters and validates the outgoing data against the declared schema, and it documents the response shape in OpenAPI. Any extra fields in the returned object are dropped.
@@ -93,8 +101,7 @@ Storage. Everything else, like auth, pagination, and tests, depends on having a 
 
 ## Next steps
 
-1. Add `PUT`/`PATCH` for updates, using `exclude_unset=True` for partial updates
-2. Add pagination (`skip` and `limit`)
-3. Move storage to SQLite, then PostgreSQL
-4. Write tests with pytest and the test client
-5. Add authentication
+1. Add pagination (`skip` and `limit`)
+2. Move storage to SQLite, then PostgreSQL
+3. Write tests with pytest and the test client
+4. Add authentication
