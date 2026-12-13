@@ -1,6 +1,7 @@
-# main.py
+# app/main.py
 from fastapi import FastAPI
-from routers import books
+
+from app.routers import books
 
 
 def create_app() -> FastAPI:
@@ -19,4 +20,5 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    # Local dev: run `python -m scripts.init_db` once first to create tables.
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)

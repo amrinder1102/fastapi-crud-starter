@@ -1,4 +1,4 @@
-# models.py
+# app/models.py
 from pydantic import BaseModel, Field
 
 

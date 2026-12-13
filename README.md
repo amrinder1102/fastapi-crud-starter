@@ -14,20 +14,51 @@ A small REST API for managing books, built with FastAPI and Pydantic. It's a lea
 
 ```
 fastapi-crud-starter/
-├── main.py            # App factory: creates the FastAPI app and includes routers
-├── models.py          # Pydantic schemas: BookCreate, BookUpdate, BookRead
-├── routers/
-│   └── books.py       # All /books endpoints, grouped with APIRouter
-└── requirements.txt
+├── app/                      # The application package
+│   ├── __init__.py
+│   ├── main.py               # App factory: creates the FastAPI app, includes routers
+│   ├── db.py                 # Database URL and the get_conn dependency
+│   ├── models.py             # Pydantic schemas: BookCreate, BookUpdate, BookRead
+│   └── routers/
+│       ├── __init__.py
+│       └── books.py          # All /books endpoints, grouped with APIRouter
+├── scripts/
+│   └── init_db.py            # Creates the books table and seeds sample data (run once)
+├── Dockerfile                # Builds the API image
+├── docker-compose.yml        # API + PostgreSQL
+├── .dockerignore
+├── .gitignore
+├── requirements.txt
+└── README.md
 ```
 
-## Running it
+
+## Running it locally
+
+The app talks to PostgreSQL, so start just the database container first:
 
 ```bash
+docker compose up -d db                 # Postgres on localhost:5433
 # from the project folder, with the virtual environment active
 pip install -r requirements.txt
-python3 main.py
+python3 -m scripts.init_db                # creates the table and seeds sample books
+uvicorn app.main:app --reload          # start the API
 ```
+
+`DATABASE_URL` defaults to `postgresql://bookstore:bookstore@localhost:5433/bookstore`. Set it to point elsewhere.
+
+## Running with Docker (PostgreSQL)
+
+```bash
+docker compose up --build -d   # builds the image, starts Postgres and the API
+docker compose logs -f api     # watch the logs
+docker compose down            # stop (data is kept in the pgdata volume)
+docker compose down -v         # stop and delete the database volume
+```
+
+- API: http://127.0.0.1:8000 (docs at `/docs`)
+- The `api` service reads `DATABASE_URL` from `docker-compose.yml`, pointing at the `db` service.
+- On each start, the container runs `scripts.init_db` first, which is a no-op once the tables and data exist.
 
 - API: http://127.0.0.1:8000
 - Interactive docs (Swagger UI): http://127.0.0.1:8000/docs
@@ -48,7 +79,7 @@ python3 main.py
 
 - **Separate schemas per operation.** `BookCreate` has no `id`, because the server assigns it. `BookUpdate` makes every field optional, so PATCH can change one field at a time. `BookRead` adds the `id` to responses. A shared `BookBase` holds the common fields. Clients can never set an id, and responses always include one.
 - **Partial updates.** PATCH uses `exclude_unset=True` to ignore fields the client didn't send, and `exclude_none=True` so a `null` value means "no change" instead of storing `None` in a required field.
-- **Routers instead of one big file.** Each resource gets its own `APIRouter` in `routers/`. `main.py` only assembles the app, so adding a resource means adding a router, not editing a growing file.
+- **Routers instead of one big file.** Each resource gets its own `APIRouter` in `app/routers/`. `app/main.py` only assembles the app, so adding a resource means adding a router, not editing a growing file.
 - **App factory.** `create_app()` builds the app in one place. This makes it possible to create a fresh app per test, or to vary settings per environment.
 - **Declarative validation.** Rules like `min_length=1` and `gt=0` live on the model, so FastAPI validates input before the handler runs.
 - **Path prefix and tags.** `APIRouter(prefix="/books", tags=["books"])` keeps paths consistent and groups endpoints in the docs.
@@ -57,12 +88,14 @@ python3 main.py
 
 These are deliberate simplifications for a learning project:
 
-- **Data is in memory.** A module-level list, so it resets on restart and isn't safe across multiple worker processes. The next step is a real database.
+- **The table is created by a SQL script, not migrations.** `scripts/init_db.py` uses `CREATE TABLE IF NOT EXISTS`. Schema changes need a migration tool in a real project.
+- **SQL is written by hand.** Simple and easy to read, but there's no ORM. Each query is a string in `app/routers/books.py`.
+- **Demo credentials are in `docker-compose.yml`.** Move them to an env file or a secrets manager before any real deployment.
 - **No full replacement (`PUT`).** Updates are partial only (`PATCH`).
 - **No authentication or authorization.** Anyone can create or delete books.
 - **No tests yet.**
 - **Pagination isn't implemented.** The list endpoint returns every book.
-- **Synchronous handlers.** Plain `def` functions run in FastAPI's threadpool, which is fine for in-memory data.
+- **Synchronous handlers.** Plain `def` functions run in FastAPI's threadpool, which is fine for this scale. Async database drivers come later.
 
 ## Interview talking points
 
@@ -94,14 +127,14 @@ A function that creates and configures the app. It makes testing and per-environ
 201 Created signals that a resource was created. 204 No Content means success with no body, which fits delete. Using the right codes lets clients handle responses without parsing bodies.
 
 **Q: How would you make this production-ready?**
-Replace the in-memory list with a database (SQLAlchemy plus Alembic migrations), add authentication (OAuth2 with JWT), write tests with pytest and the test client, add pagination, containerize with Docker, and run multiple workers behind a reverse proxy. The app is stateless apart from storage, so it can scale horizontally once storage is external.
+Use a PostgreSQL database with migrations, add authentication (OAuth2 with JWT), write tests with pytest and the test client, add pagination, containerize with Docker, and run multiple workers behind a reverse proxy. The app is stateless apart from storage, so it can scale horizontally once storage is external.
 
 **Q: What would you change first?**
 Storage. Everything else, like auth, pagination, and tests, depends on having a persistent data layer.
 
 ## Next steps
 
-1. Add pagination (`skip` and `limit`)
-2. Move storage to SQLite, then PostgreSQL
-3. Write tests with pytest and the test client
+1. Add a migration tool (Alembic, or raw migration files) instead of `CREATE TABLE IF NOT EXISTS`
+2. Add pagination (`skip` and `limit`)
+3. Write tests with pytest and the test client (override `get_db` to use a test database)
 4. Add authentication
