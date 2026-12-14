@@ -68,6 +68,72 @@ docker compose down -v         # stop and delete the database volume
 
 This is the loop to follow when changing the project. It's also a good way to walk an interviewer through the codebase.
 
+### Request flow
+
+What happens when a client calls `POST /books`:
+
+```mermaid
+flowchart LR
+    Client["Client<br/>(browser, curl)"] -->|"POST /books + JSON"| Main["app/main.py<br/>create_app()"]
+    Main -->|"include_router"| Router["routers/books.py<br/>APIRouter prefix=/books"]
+    Router --> Validate{"Pydantic validation<br/>BookCreate"}
+    Validate -->|"invalid"| E422["422 Unprocessable Entity"]
+    Validate -->|"valid"| Dep["Depends(get_conn)<br/>app/db.py"]
+    Dep --> DB[("PostgreSQL<br/>books table")]
+    DB -->|"INSERT ... RETURNING"| Resp["response_model=BookRead<br/>filters fields"]
+    Resp -->|"201 Created + JSON"| Client
+```
+
+The same path applies to every endpoint. Only the schema and the SQL change.
+
+### Request sequence (create a book)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant F as FastAPI
+    participant P as Pydantic (BookCreate)
+    participant D as get_conn (db.py)
+    participant DB as PostgreSQL
+
+    C->>F: POST /books {title, author, pages}
+    F->>P: validate body
+    alt invalid (empty title, pages <= 0)
+        P-->>F: errors
+        F-->>C: 422 with details
+    else valid
+        P-->>F: BookCreate
+        F->>D: open connection (per request)
+        D->>DB: INSERT ... RETURNING id, ...
+        DB-->>D: new row
+        D-->>F: row (closed after response)
+        F-->>C: 201 Created, BookRead JSON
+    end
+```
+
+### Development loop
+
+```mermaid
+flowchart TD
+    Start([Change needed]) --> Where{"Which layer?"}
+    Where -->|"fields"| Models["app/models.py"]
+    Where -->|"endpoint behavior"| Routers["app/routers/books.py"]
+    Where -->|"new resource"| NewRouter["new router + include in main.py"]
+    Where -->|"table schema"| Init["scripts/init_db.py"]
+    Models --> Run["uvicorn app.main:app --reload"]
+    Routers --> Run
+    NewRouter --> Run
+    Init --> Reinit["python3 -m scripts.init_db"]
+    Reinit --> Run
+    Run --> Check{"Works in /docs<br/>and curl?"}
+    Check -->|"no"| Where
+    Check -->|"yes"| Docker["docker compose up --build -d"]
+    Docker --> Commit(["git commit"])
+```
+
+### Setup and check steps
+
 **1. Set up once**
 ```bash
 python3 -m venv venv && source venv/bin/activate
