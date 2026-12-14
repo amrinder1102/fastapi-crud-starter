@@ -64,6 +64,68 @@ docker compose down -v         # stop and delete the database volume
 - Interactive docs (Swagger UI): http://127.0.0.1:8000/docs
 - Alternative docs (ReDoc): http://127.0.0.1:8000/redoc
 
+## Development workflow
+
+This is the loop to follow when changing the project. It's also a good way to walk an interviewer through the codebase.
+
+**1. Set up once**
+```bash
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+docker compose up -d db                  # Postgres on localhost:5433
+python3 -m scripts.init_db                 # create the table and seed books
+```
+
+**2. Run the API with auto-reload**
+```bash
+uvicorn app.main:app --reload
+```
+`--reload` restarts the server when a file changes, so you don't need to stop and start it between edits.
+
+**3. Make a change, in the right layer**
+| You want to... | Edit |
+|----------------|------|
+| Add or change a field | `app/models.py` (update `BookCreate`, `BookUpdate` and `BookRead` together) and the SQL in `app/routers/books.py` |
+| Change an endpoint's behavior or status code | `app/routers/books.py` |
+| Add a new resource (for example, authors) | New file in `app/routers/`, included from `app/main.py` |
+| Change the table schema | `CREATE TABLE` in `scripts/init_db.py` (see Known limitations: there are no migrations yet) |
+| Change the database connection | `DATABASE_URL` in `app/db.py` or the environment |
+
+**4. Check it in the browser or with curl**
+Open http://127.0.0.1:8000/docs and use "Try it out", or:
+```bash
+curl -s http://127.0.0.1:8000/books
+curl -s -X POST http://127.0.0.1:8000/books \
+  -H "Content-Type: application/json" \
+  -d '{"title": "The Pragmatic Programmer", "author": "Andy Hunt", "pages": 352}'
+curl -s -X PATCH http://127.0.0.1:8000/books/1 \
+  -H "Content-Type: application/json" -d '{"is_available": false}'
+curl -i -X DELETE http://127.0.0.1:8000/books/1     # expect 204
+```
+Check both the success path and the error path: a missing id should return 404, and an empty title or `pages: 0` should return 422.
+
+**5. Run it the way it will be deployed (Docker)**
+```bash
+docker compose up --build -d             # rebuilds the image with your changes
+docker compose logs -f api
+docker compose down                      # stops containers; data is kept
+```
+The Dockerfile starts the API with 2 workers, so anything that depends on a single process (in-memory state, for example) will behave differently here.
+
+**6. Commit**
+```bash
+git status
+git add -p                               # review each hunk before staging
+git commit -m "Add pagination to list endpoint"
+```
+
+**Troubleshooting**
+- **`connection refused` on port 5433**: the database container isn't running. Run `docker compose up -d db`.
+- **Port 5432 vs 5433**: the API on your machine uses 5433 (the host port). Inside Docker the API connects to `db:5432`. Using the wrong port is the most common setup error.
+- **Table doesn't exist**: run `python3 -m scripts.init_db`.
+- **Data disappeared**: `docker compose down -v` deletes the `pgdata` volume. Use `down` without `-v` to keep it.
+- **`books.db` in the repo** is an old SQLite file that the app does not use. It's safe to delete.
+
 ## Endpoints
 
 | Method | Path                           | Description                     | Success |
